@@ -1,0 +1,109 @@
+// CMA Compliance Kit data model.
+// Money is stored as integer pence (GBP, inc. VAT).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// The customer: an independent vet business owning 1..14 practices.
+model Business {
+  id                  String     @id @default(cuid())
+  legalName           String
+  companyNumber       String?
+  isPartOfGroup       Boolean    @default(false)
+  groupName           String?
+  ultimateOwner       String?
+  connectedBusinesses String[]   @default([])
+  practices           Practice[]
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+}
+
+model Practice {
+  id                 String      @id @default(cuid())
+  businessId         String
+  business           Business    @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  slug               String      @unique
+  name               String
+  websiteUrl         String?
+  phone              String?
+  email              String?
+  addressLine1       String
+  addressLine2       String?
+  town               String
+  postcode           String
+  rcvsPracticeId     String?
+  speciesTreated     String[]    @default([])
+  outOfHoursProvider String?
+  priceItems         PriceItem[]
+  carePlans          CarePlan[]
+  auditLogs          AuditLog[]
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+}
+
+enum PriceCategory {
+  STANDARD
+  PARASITICIDE
+  OTHER
+}
+
+enum PriceType {
+  FIXED
+  FROM
+  RANGE
+}
+
+model PriceItem {
+  id            String        @id @default(cuid())
+  practiceId    String
+  practice      Practice      @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  code          String
+  name          String
+  category      PriceCategory
+  priceType     PriceType     @default(FIXED)
+  pricePence    Int?
+  maxPricePence Int?
+  qualifier     String?
+  description   String?
+  sortOrder     Int           @default(0)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@unique([practiceId, code])
+}
+
+model CarePlan {
+  id                String   @id @default(cuid())
+  practiceId        String
+  practice          Practice @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  name              String
+  species           String?
+  monthlyPricePence Int
+  annualPricePence  Int?
+  inclusions        String[] @default([])
+  termsUrl          String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+/// Append-only change log. Every price / ownership / practice change writes a row.
+model AuditLog {
+  id         String   @id @default(cuid())
+  practiceId String?
+  practice   Practice? @relation(fields: [practiceId], references: [id], onDelete: SetNull)
+  entityType String   // "PriceItem" | "Business" | "Practice" | "CarePlan"
+  entityId   String
+  action     String   // "create" | "update" | "delete" | "import"
+  changes    Json     // FieldChange[] from @cma/shared diffObjects
+  actor      String   @default("system")
+  source     String   @default("ui") // "ui" | "csv" | "api" | "seed"
+  createdAt  DateTime @default(now())
+
+  @@index([practiceId, createdAt])
+}

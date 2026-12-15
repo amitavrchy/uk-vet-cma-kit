@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: uk-vet-cma-kit-postgres
+    environment:
+      POSTGRES_USER: cma
+      POSTGRES_PASSWORD: cma_local_dev_password
+      POSTGRES_DB: cma_kit
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cma -d cma_kit"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

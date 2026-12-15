@@ -1,0 +1,27 @@
+# deps
+node_modules/
+# builds
+dist/
+build/
+out/
+.next/
+*.tsbuildinfo
+coverage/
+# env / secrets
+.env
+.env.*
+!.env.example
+# runtime data
+storage/
+tmp/
+*.log
+uploads/
+pgdata/
+# OS / editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+# local tooling artefacts
+.claude-prompt.txt
+.claude-setup.log

@@ -1,0 +1,31 @@
+{
+  "name": "uk-vet-cma-kit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CMA Compliance Kit for UK independent veterinary practices (price lists, ownership info, RCVS Find a Vet feed).",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @cma/shared && npm run build -w @cma/api && npm run build -w @cma/web",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "dev:api": "npm run dev -w @cma/api",
+    "dev:web": "npm run dev -w @cma/web",
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose down",
+    "db:migrate": "npm run prisma:migrate -w @cma/api",
+    "db:seed": "npm run prisma:seed -w @cma/api",
+    "prisma:generate": "npm run prisma:generate -w @cma/api"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
