@@ -1,60 +1,54 @@
 import { Router } from 'express';
-import { buildHeadSnippet, buildPracticeJsonLd, buildRcvsFeed } from '@cma/shared';
-import { getPrisma } from '../lib/prisma';
-import { ah, HttpError } from '../lib/http';
-import { config } from '../lib/config';
-import { toCarePlanInfo, toOwnershipInfo, toPracticeInfo, toPriceItemInput } from '../services/mappers';
-import { buildEmbedSnippets } from '../services/widget.service';
+import {
+  buildHeadSnippet, buildOwnershipBannerHtml, buildRcvsExport, daysUntil, escapeHtml, evaluateChecklist, rcvsExportToCsv, smallBusinessDeadlines, SOURCES,
+} from '@cma/shared';
+import { ah } from '../lib/http';
+import { practiceForUser } from '../lib/auth';
+import { hostedUrls, loadBundle, publishedUrls } from '../services/bundle.service';
 import { renderReceptionPdf } from '../services/pdf.service';
 
-/** Load everything needed to render a practice's disclosures. */
-export async function loadPracticeBundle(where: { id: string } | { slug: string }) {
-  const p = await getPrisma().practice.findUnique({
-    where: where as never,
-    include: {
-      business: { include: { _count: { select: { practices: true } } } },
-      priceItems: { orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }] },
-      carePlans: true,
-    },
-  });
-  if (!p) throw new HttpError(404, 'Practice not found');
-  const lastUpdated = [p.updatedAt, p.business.updatedAt, ...p.priceItems.map((i) => i.updatedAt)].reduce((a, b) => (a > b ? a : b));
-  return {
-    raw: p,
-    practice: toPracticeInfo(p),
-    ownership: toOwnershipInfo(p.business),
-    prices: p.priceItems.map(toPriceItemInput),
-    carePlans: p.carePlans.map(toCarePlanInfo),
-    lastUpdated,
-  };
-}
+/** Mounted at /api/practices/:id */
+export const complianceRouter = Router({ mergeParams: true });
 
-export const complianceRouter = Router();
+complianceRouter.get('/compliance', ah(async (req, res) => {
+  const p = await practiceForUser(req, req.params.id);
+  const { bundle } = await loadBundle({ id: p.id });
+  const checklist = evaluateChecklist(bundle);
+  const deadlines = smallBusinessDeadlines().map((d) => ({ ...d, daysRemaining: daysUntil(d.date) }));
+  res.json({ checklist, deadlines, sources: SOURCES });
+}));
 
-/** JSON-LD + <head> snippet + homepage link / iframe embed code. */
-complianceRouter.get('/practices/:id/website-snippets', ah(async (req, res) => {
-  const b = await loadPracticeBundle({ id: req.params.id });
-  const embed = buildEmbedSnippets(config.publicBaseUrl, b.practice.slug);
+complianceRouter.get('/rcvs.json', ah(async (req, res) => {
+  const p = await practiceForUser(req, req.params.id);
+  const { bundle } = await loadBundle({ id: p.id });
+  res.set('Content-Disposition', `attachment; filename="${p.slug}-rcvs-find-a-vet.json"`).json(buildRcvsExport(bundle, { urls: publishedUrls(p) }));
+}));
+
+complianceRouter.get('/rcvs.csv', ah(async (req, res) => {
+  const p = await practiceForUser(req, req.params.id);
+  const { bundle } = await loadBundle({ id: p.id });
+  res.type('text/csv').set('Content-Disposition', `attachment; filename="${p.slug}-rcvs-find-a-vet.csv"`).send(rcvsExportToCsv(buildRcvsExport(bundle, { urls: publishedUrls(p) })));
+}));
+
+complianceRouter.get('/reception.pdf', ah(async (req, res) => {
+  const p = await practiceForUser(req, req.params.id);
+  const { bundle } = await loadBundle({ id: p.id });
+  const pdf = await renderReceptionPdf(bundle);
+  res.type('application/pdf').set('Content-Disposition', `inline; filename="${p.slug}-reception-prices.pdf"`).send(pdf);
+}));
+
+/** Copy-paste snippets for the practice website. */
+complianceRouter.get('/website', ah(async (req, res) => {
+  const p = await practiceForUser(req, req.params.id);
+  const { bundle } = await loadBundle({ id: p.id });
+  const urls = hostedUrls(p.slug);
   res.json({
-    jsonLd: buildPracticeJsonLd(b.practice, b.ownership, embed.pageUrl),
-    headSnippet: buildHeadSnippet(b.practice, b.ownership, embed.pageUrl),
-    ...embed,
+    urls,
+    published: p.isPublished,
+    headSnippet: buildHeadSnippet(bundle.practice, bundle.ownership, urls.priceList),
+    ownershipBannerHtml: buildOwnershipBannerHtml(bundle.practice, bundle.ownership),
+    homepageLinkHtml: `<a href="${escapeHtml(urls.priceList)}">Prices</a>`,
+    scriptEmbed: `<div data-cma-prices></div>\n<script async src="${escapeHtml(urls.widgetScript)}"></script>`,
+    iframeEmbed: `<iframe src="${escapeHtml(urls.priceList)}?embed=1" title="Prices" style="width:100%;min-height:900px;border:0" loading="lazy"></iframe>`,
   });
-}));
-
-complianceRouter.get('/practices/:id/reception.pdf', ah(async (req, res) => {
-  const b = await loadPracticeBundle({ id: req.params.id });
-  const pdf = await renderReceptionPdf(b.practice, b.ownership.legalName, b.prices, b.carePlans);
-  res.type('application/pdf').setHeader('Content-Disposition', `inline; filename="${b.practice.slug}-price-list.pdf"`);
-  res.send(pdf);
-}));
-
-complianceRouter.get('/practices/:id/rcvs-feed', ah(async (req, res) => {
-  const b = await loadPracticeBundle({ id: req.params.id });
-  res.json(buildRcvsFeed(b.practice, b.ownership, b.prices, b.carePlans));
-}));
-
-complianceRouter.get('/practices/:id/audit', ah(async (req, res) => {
-  const take = Math.min(Number(req.query.limit ?? 100) || 100, 500);
-  res.json(await getPrisma().auditLog.findMany({ where: { practiceId: req.params.id }, orderBy: { createdAt: 'desc' }, take }));
 }));

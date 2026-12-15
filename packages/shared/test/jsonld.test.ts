@@ -1,42 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { buildHeadSnippet, buildPracticeJsonLd } from '../src/jsonld';
-import type { OwnershipInfo, PracticeInfo } from '../src/types';
+import { buildHeadSnippet, buildOwnershipBannerHtml, buildOwnershipMetaTags, buildPracticeJsonLd, escapeHtml, ownershipDisplayName, ownershipStatement, safeJsonForScript } from '../src';
+import { completeBundle } from './fixtures';
 
-const practice: PracticeInfo = {
-  name: 'Meadow Vets',
-  slug: 'meadow-vets',
-  websiteUrl: 'https://example.com',
-  addressLine1: '1 High St',
-  town: 'Exampleton',
-  postcode: 'EX1 1AA',
-};
-const ownership: OwnershipInfo = {
-  legalName: 'Meadow Vets Ltd',
-  companyNumber: '01234567',
-  isPartOfGroup: true,
-  groupName: 'Shire Vet Group',
-  practicesInGroup: 3,
-};
+const group = { legalName: 'Local Vets Ltd', ownershipType: 'GROUP_OR_NETWORK' as const, mainEntityName: 'BigGroup plc', groupTradingName: 'BigVets', logoUrl: 'https://x/logo.png' };
 
-describe('JSON-LD', () => {
-  it('builds VeterinaryCare with ownership + parent organisation', () => {
-    const ld = buildPracticeJsonLd(practice, ownership, 'https://example.com/prices');
-    expect(ld['@type']).toBe('VeterinaryCare');
-    expect(ld.legalName).toBe('Meadow Vets Ltd');
-    expect(ld.parentOrganization).toEqual({ '@type': 'Organization', name: 'Shire Vet Group' });
-    expect(ld.hasOfferCatalog).toMatchObject({ url: 'https://example.com/prices' });
-    expect((ld.address as Record<string, string>).postalCode).toBe('EX1 1AA');
+describe('ownership JSON-LD and metadata', () => {
+  const { practice, ownership } = completeBundle();
+  it('describes an independent practice', () => {
+    const j = buildPracticeJsonLd(practice, ownership) as Record<string, any>;
+    expect(j['@type']).toContain('VeterinaryCare');
+    expect(j.name).toBe('Test Vets');
+    expect(j.additionalProperty[0].value).toMatch(/Independent/);
+    expect(j.parentOrganization).toBeUndefined();
   });
-
-  it('omits parentOrganization for independents', () => {
-    const ld = buildPracticeJsonLd(practice, { ...ownership, isPartOfGroup: false, groupName: null });
-    expect(ld.parentOrganization).toBeUndefined();
+  it('includes the group / Main Entity name for groups (Art 5(4)(b))', () => {
+    const j = buildPracticeJsonLd(practice, group, 'https://x/prices') as Record<string, any>;
+    expect(j.parentOrganization).toMatchObject({ name: 'BigVets', legalName: 'BigGroup plc' });
+    expect(j.hasOfferCatalog.name).toBe('Prices');
+    expect(ownershipDisplayName(group)).toBe('BigVets');
+    expect(ownershipDisplayName({ ...group, groupTradingName: null })).toBe('BigGroup plc');
+    expect(ownershipStatement('Test Vets', group)).toBe('Test Vets is part of BigVets (BigGroup plc).');
+    expect(buildOwnershipMetaTags(practice, group).join('\n')).toContain('BigVets');
   });
-
-  it('produces a script-safe head snippet', () => {
-    const snippet = buildHeadSnippet({ ...practice, name: 'Evil </script><b>' }, ownership);
-    expect(snippet).toContain('<script type="application/ld+json">');
-    expect(snippet.match(/<\/script>/g)).toHaveLength(1);
-    expect(snippet).toContain('<meta name="owner" content="Meadow Vets Ltd">');
+  it('escapes everything for HTML and script embedding', () => {
+    const evil = { ...practice, name: '</script><img src=x onerror=alert(1)>' };
+    const head = buildHeadSnippet(evil, ownership);
+    expect(head.match(/<\/script>/g)).toHaveLength(1); // only the real closing tag
+    expect(head).not.toContain('<img');
+    expect(buildOwnershipBannerHtml(evil, group)).not.toContain('<img src=x');
+    expect(escapeHtml(`"'<>&`)).toBe('&quot;&#39;&lt;&gt;&amp;');
+    const out = safeJsonForScript({ a: `${String.fromCharCode(0x2028)}${String.fromCharCode(0x2029)}<` });
+    expect(out).not.toContain(String.fromCharCode(0x2028));
+    expect(out).not.toContain(String.fromCharCode(0x2029));
+    expect(out).not.toContain('<');
   });
 });

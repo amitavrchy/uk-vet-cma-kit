@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: cma_local_dev_password
       POSTGRES_DB: cma_kit
     ports:
-      - "5432:5432"
+      - "55432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

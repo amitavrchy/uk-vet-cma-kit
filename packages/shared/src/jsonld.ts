@@ -1,67 +1,103 @@
 import type { OwnershipInfo, PracticeInfo } from './types';
+import { ownershipDisplayName, ownershipStatement } from './practice';
 
 /**
- * schema.org JSON-LD for the practice website, including ownership info
- * (CMA: ownership must be on the homepage AND in website metadata).
+ * schema.org JSON-LD for the practice website. Article 5(4)(b) requires the Main Entity name /
+ * Group Trading Name in the metadata of ALL webpages; Art 5(4)(c)–(d) concern search and map results,
+ * which structured data helps with (but cannot guarantee — Art 5(5)).
  */
 export function buildPracticeJsonLd(practice: PracticeInfo, ownership: OwnershipInfo, priceListUrl?: string): Record<string, unknown> {
-  const owner: Record<string, unknown> = {
+  const group = ownershipDisplayName(ownership);
+  const parent = group
+    ? {
+        '@type': 'Organization',
+        name: group,
+        ...(ownership.mainEntityName && ownership.mainEntityName !== group ? { legalName: ownership.mainEntityName } : {}),
+        ...(ownership.logoUrl ? { logo: ownership.logoUrl } : {}),
+      }
+    : undefined;
+  const operator = {
     '@type': 'Organization',
     name: ownership.legalName,
-    ...(ownership.companyNumber ? { identifier: { '@type': 'PropertyValue', propertyID: 'UK Companies House number', value: ownership.companyNumber } } : {}),
+    legalName: ownership.legalName,
+    ...(ownership.companyNumber ? { identifier: { '@type': 'PropertyValue', propertyID: 'Companies House number', value: ownership.companyNumber } } : {}),
+    ...(parent ? { parentOrganization: parent } : {}),
   };
-  const parent = ownership.isPartOfGroup && (ownership.groupName || ownership.ultimateOwner)
-    ? { '@type': 'Organization', name: ownership.ultimateOwner || ownership.groupName }
-    : undefined;
-
   return {
     '@context': 'https://schema.org',
-    '@type': 'VeterinaryCare',
+    '@type': ['VeterinaryCare', 'LocalBusiness'],
     name: practice.name,
+    description: ownershipStatement(practice.name, ownership),
     ...(practice.websiteUrl ? { url: practice.websiteUrl } : {}),
     ...(practice.phone ? { telephone: practice.phone } : {}),
     ...(practice.email ? { email: practice.email } : {}),
+    ...(practice.openingHours ? { openingHours: practice.openingHours } : {}),
     address: {
       '@type': 'PostalAddress',
       streetAddress: [practice.addressLine1, practice.addressLine2].filter(Boolean).join(', '),
       addressLocality: practice.town,
+      ...(practice.county ? { addressRegion: practice.county } : {}),
       postalCode: practice.postcode,
       addressCountry: 'GB',
     },
-    ...(parent ? { parentOrganization: parent } : {}),
-    // schema.org has no "owner" on LocalBusiness; `funder`/`parentOrganization` are the closest.
-    // We expose the legal owner via `legalName` + a dedicated additionalProperty for clarity.
-    legalName: ownership.legalName,
+    ...(parent ? { parentOrganization: parent, brand: { '@type': 'Brand', name: group, ...(ownership.logoUrl ? { logo: ownership.logoUrl } : {}) } } : {}),
+    // Structured ownership: the Veterinary Business operating the practice.
+    ...(group ? { memberOf: operator } : { founder: operator }),
     additionalProperty: [
-      { '@type': 'PropertyValue', name: 'Owned by', value: ownership.legalName },
-      { '@type': 'PropertyValue', name: 'Part of a group', value: ownership.isPartOfGroup ? 'Yes' : 'No' },
-      ...(ownership.isPartOfGroup ? [{ '@type': 'PropertyValue', name: 'Practices in group', value: ownership.practicesInGroup }] : []),
+      { '@type': 'PropertyValue', name: 'Ownership', value: group ? `Part of ${group}` : `Independent — owned by ${ownership.legalName}` },
+      ...(group ? [{ '@type': 'PropertyValue', name: 'Main Entity', value: ownership.mainEntityName || group }] : []),
     ],
-    ...(owner.identifier ? { identifier: owner.identifier } : {}),
-    ...(priceListUrl ? { hasOfferCatalog: { '@type': 'OfferCatalog', name: 'Price list', url: priceListUrl } } : {}),
+    ...(priceListUrl ? { hasOfferCatalog: { '@type': 'OfferCatalog', name: 'Prices', url: priceListUrl } } : {}),
   };
 }
 
 /** Escape JSON for safe embedding inside a <script> tag. */
 export function safeJsonForScript(data: unknown): string {
-  return JSON.stringify(data, null, 2).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
+  return JSON.stringify(data, null, 2)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
-function escapeAttr(v: string): string {
-  return v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export function escapeHtml(v: string | number | null | undefined): string {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** Ownership meta tags for EVERY page <head> (Art 5(4)(b)). */
+export function buildOwnershipMetaTags(practice: PracticeInfo, ownership: OwnershipInfo): string[] {
+  const group = ownershipDisplayName(ownership);
+  const statement = ownershipStatement(practice.name, ownership);
+  return [
+    `<meta name="author" content="${escapeHtml(group ?? ownership.legalName)}">`,
+    `<meta name="owner" content="${escapeHtml(ownership.legalName)}">`,
+    ...(group ? [`<meta name="parent-organization" content="${escapeHtml(group)}">`] : []),
+    `<meta name="description" content="${escapeHtml(statement)} See our prices and fees online.">`,
+    `<meta property="og:site_name" content="${escapeHtml(group ? `${practice.name} — part of ${group}` : practice.name)}">`,
+  ];
 }
 
 /** Full copy-paste snippet for the practice website <head>. */
 export function buildHeadSnippet(practice: PracticeInfo, ownership: OwnershipInfo, priceListUrl?: string): string {
   const jsonLd = buildPracticeJsonLd(practice, ownership, priceListUrl);
-  const ownerText = ownership.isPartOfGroup && ownership.groupName
-    ? `${practice.name} is owned by ${ownership.legalName}, part of ${ownership.groupName}.`
-    : `${practice.name} is owned by ${ownership.legalName}.`;
   return [
-    `<meta name="owner" content="${escapeAttr(ownership.legalName)}">`,
-    `<meta name="description" content="${escapeAttr(ownerText)}">`,
+    `<!-- CMA Compliance Kit: ownership metadata (Order Art 5(4)(b)) — add to the <head> of every page -->`,
+    ...buildOwnershipMetaTags(practice, ownership),
     `<script type="application/ld+json">`,
     safeJsonForScript(jsonLd),
     `</script>`,
   ].join('\n');
+}
+
+/** Homepage banner HTML (Art 5(4)(a): Clear and Prominent, top banner where available). */
+export function buildOwnershipBannerHtml(practice: PracticeInfo, ownership: OwnershipInfo): string {
+  const group = ownershipDisplayName(ownership);
+  const logo = group && ownership.logoUrl ? `<img src="${escapeHtml(ownership.logoUrl)}" alt="${escapeHtml(group)} logo" style="height:1.6em;vertical-align:middle;margin-right:.4em">` : '';
+  return `<div class="cma-ownership" style="font-size:1rem;font-weight:600;padding:.5rem 1rem;background:#f4f7f7;border-bottom:1px solid #d5dede">${logo}${escapeHtml(ownershipStatement(practice.name, ownership))}</div>`;
 }

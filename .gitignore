@@ -25,3 +25,4 @@ pgdata/
 # local tooling artefacts
 .claude-prompt.txt
 .claude-setup.log
+.claude-*

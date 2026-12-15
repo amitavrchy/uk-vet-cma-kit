@@ -1,4 +1,5 @@
 // CMA Compliance Kit data model.
+// Tenancy: Organisation (the Veterinary Business) -> Practice (<=14) ; Users belong to one Organisation.
 // Money is stored as integer pence (GBP, inc. VAT).
 
 generator client {
@@ -10,100 +11,285 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-/// The customer: an independent vet business owning 1..14 practices.
-model Business {
-  id                  String     @id @default(cuid())
-  legalName           String
-  companyNumber       String?
-  isPartOfGroup       Boolean    @default(false)
-  groupName           String?
-  ultimateOwner       String?
-  connectedBusinesses String[]   @default([])
-  practices           Practice[]
-  createdAt           DateTime   @default(now())
-  updatedAt           DateTime   @updatedAt
+enum Role {
+  OWNER
+  ADMIN
+  PRACTICE_MANAGER
+  VIEWER
 }
 
+enum OwnershipType {
+  INDEPENDENT
+  GROUP_OR_NETWORK
+}
+
+enum SubscriptionStatus {
+  NONE
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  INCOMPLETE
+}
+
+enum ItemStatus {
+  OFFERED
+  NOT_OFFERED
+  REFERRED
+}
+
+enum PricingMode {
+  SINGLE
+  BY_SPECIES_WEIGHT
+}
+
+enum OohArrangement {
+  IN_HOUSE
+  OUTSOURCED
+  NONE
+}
+
+enum SavingsClaim {
+  NONE
+  GENERAL
+  QUANTIFIED
+}
+
+/// The customer = the Veterinary Business (Art 5 ownership info lives here).
+model Organisation {
+  id                   String             @id @default(cuid())
+  legalName            String
+  companyNumber        String?
+  ownershipType        OwnershipType      @default(INDEPENDENT)
+  mainEntityName       String?
+  groupTradingName     String?
+  logoUrl              String?
+  subscriptionStatus   SubscriptionStatus @default(NONE)
+  stripeCustomerId     String?
+  stripeSubscriptionId String?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  practices Practice[]
+  users     User[]
+  invites   Invite[]
+  auditLogs AuditLog[]
+}
+
+model User {
+  id             String    @id @default(cuid())
+  organisationId String
+  email          String    @unique
+  name           String
+  passwordHash   String
+  role           Role
+  isActive       Boolean   @default(true)
+  lastLoginAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organisation Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  practices    UserPractice[]
+  sessions     Session[]
+
+  @@index([organisationId])
+}
+
+/// Practice assignments for PRACTICE_MANAGER / VIEWER users (OWNER/ADMIN see all practices).
+model UserPractice {
+  userId     String
+  practiceId String
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  practice Practice @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+
+  @@id([userId, practiceId])
+  @@index([practiceId])
+}
+
+/// Server-side session. Only a SHA-256 hash of the cookie token is stored.
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  userAgent String?
+  ip        String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Invite {
+  id             String    @id @default(cuid())
+  organisationId String
+  email          String
+  role           Role
+  practiceIds    String[]
+  tokenHash      String    @unique
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  revokedAt      DateTime?
+  invitedById    String?
+  createdAt      DateTime  @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId])
+  @@index([email])
+}
+
+/// A Focus Operating Practice (FOP). Public pages are served by slug.
 model Practice {
-  id                 String      @id @default(cuid())
-  businessId         String
-  business           Business    @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  slug               String      @unique
-  name               String
-  websiteUrl         String?
-  phone              String?
-  email              String?
-  addressLine1       String
-  addressLine2       String?
-  town               String
-  postcode           String
-  rcvsPracticeId     String?
-  speciesTreated     String[]    @default([])
-  outOfHoursProvider String?
-  priceItems         PriceItem[]
-  carePlans          CarePlan[]
-  auditLogs          AuditLog[]
-  createdAt          DateTime    @default(now())
-  updatedAt          DateTime    @updatedAt
+  id                    String         @id @default(cuid())
+  organisationId        String
+  slug                  String         @unique
+  name                  String
+  websiteUrl            String?
+  phone                 String?
+  email                 String?
+  addressLine1          String
+  addressLine2          String?
+  town                  String
+  county                String?
+  postcode              String
+  openingHours          String?
+  rcvsPracticeId        String?
+  speciesTreated        String[]
+  isMobile              Boolean        @default(false)
+  mobilePriceFactors    String?
+  /// StaffQualification[]
+  staffQualifications   Json           @default("[]")
+  /// PssAccreditation[]
+  pssAccreditations     Json           @default("[]")
+  oohArrangement        OohArrangement @default(IN_HOUSE)
+  /// OohProviderInfo | null
+  oohProvider           Json?
+  priceListPageUrl      String?
+  parasiticidePageUrl   String?
+  carePlanPageUrl       String?
+  practiceInfoPageUrl   String?
+  isPublished           Boolean        @default(false)
+  homepageLinkConfirmed Boolean        @default(false)
+  priceListUpdatedAt    DateTime?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  organisation  Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  priceItems    PriceItem[]
+  parasiticides Parasiticide[]
+  carePlans     CarePlan[]
+  users         UserPractice[]
+  auditLogs     AuditLog[]
+
+  @@index([organisationId])
 }
 
-enum PriceCategory {
-  STANDARD
-  PARASITICIDE
-  OTHER
-}
-
-enum PriceType {
-  FIXED
-  FROM
-  RANGE
-}
-
+/// One Schedule 1 item or a variant of it (Art 7(2)(b)). `code` is a Schedule 1 code.
 model PriceItem {
-  id            String        @id @default(cuid())
-  practiceId    String
-  practice      Practice      @relation(fields: [practiceId], references: [id], onDelete: Cascade)
-  code          String
-  name          String
-  category      PriceCategory
-  priceType     PriceType     @default(FIXED)
-  pricePence    Int?
-  maxPricePence Int?
-  qualifier     String?
-  description   String?
-  sortOrder     Int           @default(0)
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
+  id                         String      @id @default(cuid())
+  practiceId                 String
+  code                       String
+  variant                    String      @default("")
+  isStandardOption           Boolean     @default(true)
+  status                     ItemStatus  @default(NOT_OFFERED)
+  pricingMode                PricingMode @default(SINGLE)
+  pricePence                 Int?
+  /// { CAT: pence, DOG_SMALL: pence, ... }
+  bandPrices                 Json        @default("{}")
+  oohPricePence              Int?
+  oohBandPrices              Json        @default("{}")
+  durationMinutes            Int?
+  additionalAnimalPricePence Int?
+  infoUrl                    String?
+  /// { GENERAL_ANAESTHESIA: true, ... }
+  components                 Json        @default("{}")
+  thirdPartyName             String?
+  thirdPartyUrl              String?
+  sortOrder                  Int         @default(0)
+  createdAt                  DateTime    @default(now())
+  updatedAt                  DateTime    @updatedAt
 
-  @@unique([practiceId, code])
+  practice Practice @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+
+  @@unique([practiceId, code, variant])
+  @@index([practiceId])
+}
+
+model Parasiticide {
+  id                           String   @id @default(cuid())
+  practiceId                   String
+  productName                  String
+  brandName                    String
+  isOwnBrand                   Boolean  @default(false)
+  activeIngredients            String[]
+  amount                       String
+  strength                     String
+  species                      String?
+  pricePence                   Int?
+  vatPence                     Int?
+  additionalChargesPence       Int?
+  additionalChargesDescription String?
+  unitsSoldLastFy              Int?
+  alwaysShow                   Boolean  @default(false)
+  createdAt                    DateTime @default(now())
+  updatedAt                    DateTime @updatedAt
+
+  practice Practice @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+
+  @@index([practiceId])
 }
 
 model CarePlan {
-  id                String   @id @default(cuid())
-  practiceId        String
-  practice          Practice @relation(fields: [practiceId], references: [id], onDelete: Cascade)
-  name              String
-  species           String?
-  monthlyPricePence Int
-  annualPricePence  Int?
-  inclusions        String[] @default([])
-  termsUrl          String?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  id                            String       @id @default(cuid())
+  practiceId                    String
+  name                          String
+  species                       String?
+  description                   String?
+  isActive                      Boolean      @default(true)
+  /// CarePlanItem[]
+  items                         Json         @default("[]")
+  monthlyPricePence             Int?
+  annualPricePence              Int?
+  contractDurationMonths        Int?
+  autoRenews                    Boolean      @default(false)
+  noticePeriodDays              Int?
+  cancellationFeesSummary       String?
+  termsUrl                      String?
+  includesParasiticides         Boolean      @default(false)
+  includedParasiticides         String[]
+  parasiticideAnnualPricePence  Int?
+  parasiticideExampleDescription String?
+  savingsClaim                  SavingsClaim @default(NONE)
+  createdAt                     DateTime     @default(now())
+  updatedAt                     DateTime     @updatedAt
+
+  practice Practice @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+
+  @@index([practiceId])
 }
 
-/// Append-only change log. Every price / ownership / practice change writes a row.
+/// Append-only change log. Written inside the same transaction as the mutation.
 model AuditLog {
-  id         String   @id @default(cuid())
-  practiceId String?
-  practice   Practice? @relation(fields: [practiceId], references: [id], onDelete: SetNull)
-  entityType String   // "PriceItem" | "Business" | "Practice" | "CarePlan"
-  entityId   String
-  action     String   // "create" | "update" | "delete" | "import"
-  changes    Json     // FieldChange[] from @cma/shared diffObjects
-  actor      String   @default("system")
-  source     String   @default("ui") // "ui" | "csv" | "api" | "seed"
-  createdAt  DateTime @default(now())
+  id             String   @id @default(cuid())
+  organisationId String
+  practiceId     String?
+  userId         String?
+  actorEmail     String?
+  entityType     String
+  entityId       String
+  entityLabel    String?
+  action         String
+  source         String   @default("ui")
+  /// FieldChange[] ({ field, from, to })
+  changes        Json     @default("[]")
+  createdAt      DateTime @default(now())
 
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  practice     Practice?    @relation(fields: [practiceId], references: [id], onDelete: SetNull)
+
+  @@index([organisationId, createdAt])
   @@index([practiceId, createdAt])
 }
